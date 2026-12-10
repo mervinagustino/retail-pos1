@@ -3,15 +3,18 @@ import 'package:retail_pos_app/main.dart';
 import 'package:retail_pos_app/warehouse_models.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late AppState state;
 
   setUp(() {
     state = AppState();
   });
 
-  tearDown(() {
+  tearDown(() async {
     state.posLockTimer?.cancel();
     state.dispose();
+    await Future<void>.delayed(Duration.zero);
   });
 
   test('cashier can sign in with email from the Store Owner portal', () {
@@ -89,6 +92,7 @@ void main() {
         ),
         isTrue,
       );
+      expect(state.products, isNotEmpty);
       final product = state.products.first;
       final office = Warehouse(
         id: 'universal-office-test',
@@ -120,6 +124,7 @@ void main() {
       );
       expect(office.quantityFor(product.id), 5);
       expect(product.stockForStore('other-owner-branch'), 6);
+      expect(state.warehouseMovements, isNotEmpty);
       expect(
         state.warehouseMovements.last.destinationStoreId,
         'other-owner-branch',
@@ -137,6 +142,7 @@ void main() {
       ),
       isFalse,
     );
+    expect(state.currentUser, isNull);
   });
 
   test(
@@ -200,6 +206,7 @@ void main() {
         isFalse,
       );
       expect(state.currentUser, isNull);
+      expect(state.currentStore, isNull);
     },
   );
 }
