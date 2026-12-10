@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:retail_pos_app/main.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('customer profile round-trips loyalty, credit, and category', () {
     final customer = Customer(
       id: 'customer-1',
@@ -62,9 +64,10 @@ void main() {
     'refunds selected items incrementally without exceeding sold quantity',
     () {
       final state = AppState();
-      addTearDown(() {
+      addTearDown(() async {
         state.posLockTimer?.cancel();
         state.dispose();
+        await Future<void>.delayed(Duration.zero);
       });
       state.products.clear();
       state.products.add(
@@ -149,15 +152,19 @@ void main() {
         ),
         isFalse,
       );
-      expect(state.refundRecords.map((record) => record.total), [10, 10]);
+      expect(
+        state.refundRecords.map((record) => record.total).toList(),
+        [10, 10],
+      );
     },
   );
 
   test('sale rejects loyalty redemption greater than the sale total', () async {
     final state = _stateWithSaleCart();
-    addTearDown(() {
+    addTearDown(() async {
       state.posLockTimer?.cancel();
       state.dispose();
+      await Future<void>.delayed(Duration.zero);
     });
 
     final completed = await state.completeSale(
@@ -168,14 +175,15 @@ void main() {
 
     expect(completed, isFalse);
     expect(state.cart, hasLength(1));
-    expect(state.selectedCustomer!.loyaltyPoints, 100);
+    expect(state.selectedCustomer?.loyaltyPoints, 100);
   });
 
   test('sale rejects customer credit as an unsupported split tender', () async {
     final state = _stateWithSaleCart();
-    addTearDown(() {
+    addTearDown(() async {
       state.posLockTimer?.cancel();
       state.dispose();
+      await Future<void>.delayed(Duration.zero);
     });
 
     final completed = await state.completeSale(
@@ -186,14 +194,15 @@ void main() {
 
     expect(completed, isFalse);
     expect(state.cart, hasLength(1));
-    expect(state.selectedCustomer!.customerCredit, 100);
+    expect(state.selectedCustomer?.customerCredit, 100);
   });
 
   test('sale rejects a non-finite cash tender', () async {
     final state = _stateWithSaleCart();
-    addTearDown(() {
+    addTearDown(() async {
       state.posLockTimer?.cancel();
       state.dispose();
+      await Future<void>.delayed(Duration.zero);
     });
 
     final completed = await state.completeSale(
@@ -207,9 +216,10 @@ void main() {
 
   test('partial refunds reverse only the matching earned loyalty points', () {
     final state = AppState();
-    addTearDown(() {
+    addTearDown(() async {
       state.posLockTimer?.cancel();
       state.dispose();
+      await Future<void>.delayed(Duration.zero);
     });
     final customer = Customer(
       id: 'customer-points',
@@ -277,10 +287,12 @@ void main() {
       isTrue,
     );
     expect(customer.loyaltyPoints, 10);
-    expect(state.refundRecords.map((record) => record.loyaltyPointsReversed), [
-      1,
-      1,
-    ]);
+    expect(
+      state.refundRecords
+          .map((record) => record.loyaltyPointsReversed)
+          .toList(),
+      [1, 1],
+    );
   });
 }
 
@@ -293,18 +305,21 @@ AppState _stateWithSaleCart() {
     loyaltyPoints: 100,
     customerCredit: 100,
   );
-  state.cart.add(
-    CartItem(
-      product: Product(
-        id: 'p1',
-        name: 'Item',
-        price: 10,
-        categoryId: 'c1',
-        stock: 2,
-        imageUrl: '',
-        stockByStore: {'': 2},
+  state.cart
+    ..clear()
+    ..add(
+      CartItem(
+        product: Product(
+          id: 'p1',
+          name: 'Item',
+          price: 10,
+          categoryId: 'c1',
+          stock: 2,
+          imageUrl: '',
+          stockByStore: {'s1': 2, '': 2},
+        ),
+        quantity: 1,
       ),
-    ),
-  );
+    );
   return state;
 }
