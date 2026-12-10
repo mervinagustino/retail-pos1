@@ -22,7 +22,7 @@ jobs:
         id: app_dir
         run: |
           if [ -f "retail-pos1/pubspec.yaml" ]; then
-            echo "dir=field_atlas_flutter" >> "$GITHUB_OUTPUT"
+            echo "dir=retail-pos1" >> "$GITHUB_OUTPUT"
           elif [ -f "pubspec.yaml" ]; then
             echo "dir=." >> "$GITHUB_OUTPUT"
           else
