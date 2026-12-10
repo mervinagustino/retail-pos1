@@ -1,0 +1,114 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'ADMIN' ||
+        request.auth.token.role == 'SUPERADMIN'
+      );
+    }
+
+    function claimOwnerId() {
+      return signedIn() && request.auth.token.ownerId != null
+        ? request.auth.token.ownerId
+        : '';
+    }
+
+    function claimStoreId() {
+      return signedIn() && request.auth.token.storeId != null
+        ? request.auth.token.storeId
+        : '';
+    }
+
+    function isOwner(ownerId) {
+      return signedIn() && (
+        claimOwnerId() == ownerId ||
+        request.auth.uid == ownerId
+      );
+    }
+
+    function ownsStore(storeId) {
+      return signedIn() && (
+        isAdmin() ||
+        claimStoreId() == storeId ||
+        get(/databases/$(database)/documents/stores/$(storeId)).data.ownerId == claimOwnerId() ||
+        get(/databases/$(database)/documents/stores/$(storeId)).data.ownerId == request.auth.uid
+      );
+    }
+
+    function validStoreWrite(storeId) {
+      return ownsStore(storeId) &&
+        request.resource.data.storeId == storeId;
+    }
+
+    match /owners/{ownerId} {
+      allow read: if isAdmin() || isOwner(ownerId);
+      allow create, update: if isAdmin() || isOwner(ownerId);
+      allow delete: if isAdmin();
+    }
+
+    match /stores/{storeId} {
+      allow read: if ownsStore(storeId);
+      allow create: if isAdmin() || (
+        signedIn() && request.resource.data.ownerId == claimOwnerId()
+      );
+      allow update: if isAdmin() || (
+        ownsStore(storeId) &&
+        request.resource.data.ownerId == resource.data.ownerId
+      );
+      allow delete: if isAdmin();
+
+      match /{subcollection}/{documentId} {
+        allow read: if ownsStore(storeId);
+        allow create, update: if validStoreWrite(storeId);
+        allow delete: if isAdmin() || ownsStore(storeId);
+      }
+    }
+
+    match /module_configs/{ownerId} {
+      allow read: if isAdmin() || isOwner(ownerId);
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /payment_requests/{requestId} {
+      allow read: if isAdmin() || ownsStore(resource.data.storeId);
+      allow create: if signedIn() &&
+        request.resource.data.storeId != null &&
+        ownsStore(request.resource.data.storeId);
+      allow update: if isAdmin() || (
+        ownsStore(resource.data.storeId) &&
+        request.resource.data.storeId == resource.data.storeId &&
+        request.resource.data.status == resource.data.status
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isAdmin() || (
+        signedIn() && resource.data.recipientId == request.auth.uid
+      );
+      allow create: if isAdmin();
+      allow update: if isAdmin() || (
+        signedIn() && resource.data.recipientId == request.auth.uid
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /sync_events/{eventId} {
+      allow read: if isAdmin() || (
+        signedIn() && resource.data.storeId != null && ownsStore(resource.data.storeId)
+      );
+      allow create: if signedIn() &&
+        request.resource.data.storeId != null &&
+        ownsStore(request.resource.data.storeId);
+      allow update, delete: if isAdmin();
+    }
+  }
+}
