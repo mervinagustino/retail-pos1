@@ -161,6 +161,7 @@ class PrinterService extends ChangeNotifier {
   BtcConnection? _connection;
   BtcDevice? _connectedDevice;
   StreamSubscription<BtcConnectionState>? _connectionStateSubscription;
+  Future<bool> _sendQueue = Future<bool>.value(false);
 
   bool _isScanning = false;
   bool _isBusy = false;
@@ -247,7 +248,8 @@ class PrinterService extends ChangeNotifier {
       if (await _bluetooth.isLocationServiceRequired() &&
           !await _bluetooth.isLocationServiceEnabled()) {
         _needsLocationSettings = true;
-        _message = 'On Android 11 and earlier, turn on the system Location setting before scanning.';
+        _message =
+            'On Android 11 and earlier, turn on the system Location setting before scanning.';
         return;
       }
 
@@ -315,7 +317,8 @@ class PrinterService extends ChangeNotifier {
     }
     if (status == BtcPermissionStatus.permanentlyDenied) {
       _needsAppSettings = true;
-      _message = 'Bluetooth permission was permanently denied. Open app settings and allow Nearby devices.';
+      _message =
+          'Bluetooth permission was permanently denied. Open app settings and allow Nearby devices.';
     } else {
       _message =
           'Bluetooth permission is required to find and connect to printers.';
@@ -332,7 +335,8 @@ class PrinterService extends ChangeNotifier {
       if (!await _ensurePermissions(includeScan: false)) return;
       final paired = await _bluetooth.bondDevice(device.address);
       if (!paired) {
-        _message = 'Pairing was not completed. Confirm the pairing request on Android.';
+        _message =
+            'Pairing was not completed. Confirm the pairing request on Android.';
         return;
       }
       final updated = BtcDevice(
@@ -527,12 +531,13 @@ class PrinterService extends ChangeNotifier {
           'Subtotal: ${_printerText(receipt.currencyCode)} ${_money(receipt.subtotal)}',
         ),
       );
-      if (receipt.taxTotal > 0)
+      if (receipt.taxTotal > 0) {
         bytes.addAll(
           generator.text(
             'Tax: ${_printerText(receipt.currencyCode)} ${_money(receipt.taxTotal)}',
           ),
         );
+      }
       bytes.addAll(
         generator.text(
           'Discount: ${_printerText(receipt.currencyCode)} ${_money(receipt.discount)}',
@@ -573,12 +578,13 @@ class PrinterService extends ChangeNotifier {
             'Redeemed: ${_printerText(receipt.currencyCode)} ${_money(receipt.giftChequeAmount)}',
           ),
         );
-        if (receipt.giftChequeRemainingBalance != null)
+        if (receipt.giftChequeRemainingBalance != null) {
           bytes.addAll(
             generator.text(
               'Balance: ${_printerText(receipt.currencyCode)} ${_money(receipt.giftChequeRemainingBalance!)}',
             ),
           );
+        }
       }
       bytes.addAll(generator.hr());
       final voucher = receipt.hotspotVoucher;
@@ -632,21 +638,25 @@ class PrinterService extends ChangeNotifier {
     required List<LabelPrintItem> items,
     required LabelPrintSettings settings,
   }) async {
-    if (items.isEmpty) {
+    final validItems = items.where((item) => item.quantity > 0).toList();
+    if (validItems.isEmpty) {
       _message = 'Select at least one product label to print.';
       _notify();
       return false;
     }
     try {
       final bytes = settings.language == LabelPrinterLanguage.tspl
-          ? _tsplLabels(items, settings)
+          ? _tsplLabels(validItems, settings)
           : settings.language == LabelPrinterLanguage.zpl
-          ? _zplLabels(items, settings)
-          : await _escPosLabels(items, settings);
+          ? _zplLabels(validItems, settings)
+          : await _escPosLabels(validItems, settings);
+      final totalLabels = validItems.fold<int>(
+        0,
+        (sum, item) => sum + (item.quantity * settings.copies).clamp(1, 9999),
+      );
       return await _sendTicket(
         bytes,
-        successMessage:
-            '${items.fold<int>(0, (sum, item) => sum + item.quantity * settings.copies)} label(s) sent to printer.',
+        successMessage: '$totalLabels label(s) sent to printer.',
       );
     } catch (error) {
       _message = 'Label printing failed: ${_friendlyError(error)}';
@@ -708,9 +718,10 @@ class PrinterService extends ChangeNotifier {
               ),
             );
             y += 18;
+            final weightedTotal = item.price * item.weightKg!;
             out.addAll(
               utf8.encode(
-                'TEXT 20,$y,"0",0,1,1,"PHP ${item.price.toStringAsFixed(2)}/kg = ${(item.price * item.weightKg!).toStringAsFixed(2)}"\r\n',
+                'TEXT 20,$y,"0",0,1,1,"PHP ${item.price.toStringAsFixed(2)}/kg = ${weightedTotal.toStringAsFixed(2)}"\r\n',
               ),
             );
             y += 20;
@@ -889,16 +900,17 @@ class PrinterService extends ChangeNotifier {
           );
         }
         if (settings.printBarcode && barcode.isNotEmpty) {
+          final cleanBarcode = _printerText(barcode);
           out.addAll(
             generator.barcode(
-              Barcode.code128(barcode.split('')),
+              Barcode.code128(cleanBarcode.codeUnits),
               height: 55,
               align: PosAlign.center,
             ),
           );
           out.addAll(
             generator.text(
-              _printerText(barcode),
+              cleanBarcode,
               styles: const PosStyles(align: PosAlign.center),
             ),
           );
@@ -1012,7 +1024,9 @@ class PrinterService extends ChangeNotifier {
         if (cashMovementNotes.isNotEmpty) ...[
           ...generator.hr(),
           ...generator.text('Cash movements:'),
-          ...cashMovementNotes.expand(generator.text),
+          ...cashMovementNotes.expand(
+            (note) => generator.text(_printerText(note)),
+          ),
         ],
         ...generator.feed(3),
         ...generator.cut(),
@@ -1068,9 +1082,15 @@ class PrinterService extends ChangeNotifier {
 
   List<int> _logoBytes(Generator generator, String encoded) {
     try {
-      final raw = encoded.contains(',') ? encoded.split(',').last : encoded;
+      final raw = (encoded.contains(',') ? encoded.split(',').last : encoded)
+          .replaceAll(RegExp(r'\s+'), '');
       final decoded = img.decodeImage(base64Decode(raw));
-      return decoded == null ? <int>[] : generator.image(decoded);
+      if (decoded == null) return <int>[];
+      final maxWidth = _paperWidthMm == 58 ? 384 : 576;
+      final resized = decoded.width > maxWidth
+          ? img.copyResize(decoded, width: maxWidth)
+          : decoded;
+      return generator.image(resized);
     } catch (_) {
       return <int>[];
     }
@@ -1082,40 +1102,44 @@ class PrinterService extends ChangeNotifier {
   Future<bool> _sendTicket(
     List<int> bytes, {
     required String successMessage,
-  }) async {
-    if (activeBuiltInPrinter != null) {
-      final builtInPrinted = await _sendBuiltInTicket(bytes);
-      if (builtInPrinted) {
-        _message = '$activeBuiltInPrinter printed the receipt successfully.';
+  }) {
+    final next = _sendQueue.catchError((_) => false).then((_) async {
+      if (activeBuiltInPrinter != null) {
+        final builtInPrinted = await _sendBuiltInTicket(bytes);
+        if (builtInPrinted) {
+          _message = '$activeBuiltInPrinter printed the receipt successfully.';
+          _notify();
+          return true;
+        }
+      }
+      final connection = _connection;
+      if (connection == null || !connection.isConnected) {
+        _message ??= 'Connect to a Bluetooth printer before printing.';
         _notify();
-        return true;
+        return false;
       }
-    }
-    final connection = _connection;
-    if (connection == null || !connection.isConnected) {
-      _message = 'Connect to a Bluetooth printer before printing.';
-      _notify();
-      return false;
-    }
 
-    try {
-      const chunkSize = 512;
-      for (var offset = 0; offset < bytes.length; offset += chunkSize) {
-        final end = (offset + chunkSize < bytes.length)
-            ? offset + chunkSize
-            : bytes.length;
-        await connection.output.add(
-          Uint8List.fromList(bytes.sublist(offset, end)),
-        );
+      try {
+        const chunkSize = 512;
+        for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+          final end = (offset + chunkSize < bytes.length)
+              ? offset + chunkSize
+              : bytes.length;
+          await connection.output.add(
+            Uint8List.fromList(bytes.sublist(offset, end)),
+          );
+        }
+        _message = successMessage;
+        return true;
+      } catch (error) {
+        _message = 'Print failed: ${_friendlyError(error)}';
+        return false;
+      } finally {
+        _notify();
       }
-      _message = successMessage;
-      return true;
-    } catch (error) {
-      _message = 'Print failed: ${_friendlyError(error)}';
-      return false;
-    } finally {
-      _notify();
-    }
+    });
+    _sendQueue = next;
+    return next;
   }
 
   Future<bool> _sendBuiltInTicket(List<int> bytes) async {
@@ -1123,7 +1147,7 @@ class PrinterService extends ChangeNotifier {
       final result = await const MethodChannel('retail_pos/built_in_printer')
           .invokeMethod<bool>('printEscPos', <String, dynamic>{
             'printer': activeBuiltInPrinter,
-            'bytes': bytes,
+            'bytes': Uint8List.fromList(bytes),
           });
       return result == true;
     } catch (_) {
@@ -1139,6 +1163,17 @@ class PrinterService extends ChangeNotifier {
         ? device
         : existing.mergedWith(device);
   }
+
+  int _dots(double mm) => (mm * 8).round().clamp(1, 2000);
+
+  String _number(double value) =>
+      value.truncateToDouble() == value ? value.toInt().toString() : value.toStringAsFixed(1);
+
+  String _tspl(String value) =>
+      _printerText(value).replaceAll('"', '\\"');
+
+  String _zpl(String value) =>
+      _printerText(value).replaceAll('^', ' ').replaceAll('~', ' ');
 
   String _friendlyError(Object error) {
     final text = error.toString().replaceFirst('Exception: ', '').trim();
