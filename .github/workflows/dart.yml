@@ -1,0 +1,62 @@
+# This workflow uses actions that are not certified by GitHub.
+# They are provided by a third-party and are governed by
+# separate terms of service, privacy policy, and support
+# documentation.
+
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Flutter project directory
+        id: app_dir
+        run: |
+          if [ -f "retail-pos1/pubspec.yaml" ]; then
+            echo "dir=field_atlas_flutter" >> "$GITHUB_OUTPUT"
+          elif [ -f "pubspec.yaml" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "Could not find pubspec.yaml inretail-pos1/ or repository root."
+            ls -la
+            exit 1
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        working-directory: ${{ steps.app_dir.outputs.dir }}
+        run: flutter pub get
+
+      - name: Run tests
+        working-directory: ${{ steps.app_dir.outputs.dir }}
+        run: flutter test
+
+      - name: Build release APK
+        working-directory: ${{ steps.app_dir.outputs.dir }}
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: field-atlas-release-apk
+          path: ${{ steps.app_dir.outputs.dir }}/build/app/outputs/flutter-apk/app-release.apk
